@@ -1,0 +1,77 @@
+name: FREEPHONE Android Build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: freephone-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Debug and Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9 and cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: false
+
+      - name: Show tool versions
+        run: |
+          java -version
+          gradle --version
+
+      - name: Build APKs with retry
+        shell: bash
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3 4; do
+            echo "Build attempt ${attempt}/4"
+            if gradle --no-daemon --stacktrace --max-workers=2 assembleDebug assembleRelease; then
+              echo "Build completed successfully."
+              exit 0
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              delay=$((attempt * 30))
+              echo "Build failed. Waiting ${delay}s before retry."
+              sleep "$delay"
+            fi
+          done
+          echo "Build failed after four attempts."
+          exit 1
+
+      - name: Verify generated APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "APK files:"
+          find app/build/outputs/apk -type f -name '*.apk' -print
+          test -n "$(find app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: FREEPHONE-APK
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
